@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>amoCRM — Виджет сделок</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #f5f7fa;
+    color: #333;
+    font-size: 13px;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #setup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    padding: 20px;
+    gap: 12px;
+  }
+  #setup h2 { font-size: 15px; color: #555; }
+  #setup input {
+    width: 100%;
+    max-width: 380px;
+    padding: 8px 12px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  #setup button {
+    padding: 8px 20px;
+    background: #0082E5;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  #setup button:hover { background: #006bbf; }
+  #setup p { font-size: 11px; color: #888; text-align: center; max-width: 380px; }
+  #widget { display: none; padding: 10px 14px; height: 100vh; flex-direction: column; }
+  #header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  #header h1 { font-size: 14px; font-weight: 600; color: #444; }
+  #period-tabs { display: flex; gap: 4px; }
+  #period-tabs button {
+    padding: 3px 10px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 11px;
+    color: #666;
+  }
+  #period-tabs button.active {
+    background: #0082E5;
+    color: #fff;
+    border-color: #0082E5;
+  }
+  #summary { display: flex; gap: 8px; margin-bottom: 10px; }
+  .stat-card {
+    flex: 1;
+    background: #fff;
+    border-radius: 8px;
+    padding: 8px 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.07);
+    text-align: center;
+  }
+  .stat-card .value { font-size: 20px; font-weight: 700; color: #0082E5; }
+  .stat-card .label { font-size: 10px; color: #888; margin-top: 2px; }
+  #chart-wrap {
+    flex: 1;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.07);
+    padding: 10px;
+    position: relative;
+    overflow: hidden;
+  }
+  canvas { width: 100% !important; }
+  #loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,0.85);
+    font-size: 13px;
+    color: #888;
+  }
+  .spinner {
+    width: 24px; height: 24px;
+    border: 3px solid #ddd;
+    border-top-color: #0082E5;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #error-msg {
+    display: none;
+    padding: 8px 12px;
+    background: #fff3f3;
+    color: #c00;
+    border-radius: 6px;
+    font-size: 12px;
+    margin-bottom: 8px;
+    border: 1px solid #fcc;
+  }
+  #reset-btn {
+    position: fixed;
+    bottom: 8px;
+    right: 8px;
+    font-size: 10px;
+    color: #bbb;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  #reset-btn:hover { color: #888; }
+</style>
+</head>
+<body>
+<div id="setup">
+  <h2>Введите API-токен amoCRM</h2>
+  <input type="password" id="token-input" placeholder="Long-lived token из настроек amoCRM" />
+  <input type="text" id="domain-input" placeholder="Домен: example.amocrm.ru" />
+  <button onclick="saveToken()">Сохранить и загрузить</button>
+  <p>Токен хранится только в вашем браузере (localStorage). Получить: Настройки -&gt; Интеграции -&gt; Ключи и токены.</p>
+</div>
+<div id="widget">
+  <div id="header">
+    <h1>Сделки по статусам</h1>
+    <div id="period-tabs">
+      <button onclick="setPeriod('day')" id="tab-day">День</button>
+      <button onclick="setPeriod('week')" id="tab-week" class="active">Неделя</button>
+      <button onclick="setPeriod('month')" id="tab-month">Месяц</button>
+    </div>
+  </div>
+  <div id="error-msg"></div>
+  <div id="summary">
+    <div class="stat-card"><div class="value" id="stat-total">-</div><div class="label">Всего сделок</div></div>
+    <div class="stat-card"><div class="value" id="stat-won">-</div><div class="label">Выиграно</div></div>
+    <div class="stat-card"><div class="value" id="stat-lost">-</div><div class="label">Проиграно</div></div>
+  </div>
+  <div id="chart-wrap">
+    <canvas id="myChart"></canvas>
+    <div id="loading"><div class="spinner"></div> Загрузка...</div>
+  </div>
+</div>
+<button id="reset-btn" onclick="resetToken()">сбросить токен</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+let currentPeriod = 'week';
+let chart = null;
+function getParams() {
+  const p = new URLSearchParams(window.location.search);
+  return p.get('amocrm_period') || 'week';
+}
+function saveToken() {
+  const token = document.getElementById('token-input').value.trim();
+  const domain = document.getElementById('domain-input').value.trim();
+  if (!token || !domain) { alert('Введите токен и домен'); return; }
+  localStorage.setItem('amo_token', token);
+  localStorage.setItem('amo_domain', domain);
+  showWidget();
+}
+function resetToken() {
+  localStorage.removeItem('amo_token');
+  localStorage.removeItem('amo_domain');
+  location.reload();
+}
+function showWidget() {
+  document.getElementById('setup').style.display = 'none';
+  const w = document.getElementById('widget');
+  w.style.display = 'flex';
+  currentPeriod = getParams() || 'week';
+  setActiveTab(currentPeriod);
+  loadData(currentPeriod);
+}
+function setPeriod(p) {
+  currentPeriod = p;
+  setActiveTab(p);
+  loadData(p);
+}
+function setActiveTab(p) {
+  ['day','week','month'].forEach(function(id) {
+    document.getElementById('tab-'+id).classList.toggle('active', id === p);
+  });
+}
+function getDateRange(period) {
+  const now = new Date();
+  const to = Math.floor(now.getTime() / 1000);
+  let from;
+  if (period === 'day') {
+    const d = new Date(now); d.setHours(0,0,0,0);
+    from = Math.floor(d.getTime() / 1000);
+  } else if (period === 'week') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 7);
+    from = Math.floor(d.getTime() / 1000);
+  } else {
+    const d = new Date(now);
+    d.setMonth(d.getMonth() - 1);
+    from = Math.floor(d.getTime() / 1000);
+  }
+  return { from: from, to: to };
+}
+async function loadData(period) {
+  const token = localStorage.getItem('amo_token');
+  const domain = localStorage.getItem('amo_domain');
+  if (!token || !domain) return;
+  showLoading(true);
+  hideError();
+  const range = getDateRange(period);
+  try {
+    let allLeads = [];
+    let page = 1;
+    while (true) {
+      const url = 'https://' + domain + '/api/v4/leads?limit=250&page=' + page + '&filter[created_at][from]=' + range.from + '&filter[created_at][to]=' + range.to;
+      const resp = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
+      if (resp.status === 204 || resp.status === 404) break;
+      if (!resp.ok) {
+        const txt = await resp.text();
+        throw new Error('Ошибка API (' + resp.status + '): ' + txt.slice(0, 120));
+      }
+      const data = await resp.json();
+      const leads = data._embedded && data._embedded.leads ? data._embedded.leads : [];
+      allLeads = allLeads.concat(leads);
+      if (leads.length < 250) break;
+      page++;
+    }
+    processAndRender(allLeads);
+  } catch(e) {
+    showError(e.message || String(e));
+  } finally {
+    showLoading(false);
+  }
+}
+function processAndRender(leads) {
+  const statusMap = {};
+  let won = 0, lost = 0;
+  leads.forEach(function(l) {
+    const sid = l.status_id;
+    const label = sid === 142 ? 'Выиграно' : (sid === 143 ? 'Проиграно' : 'Статус ' + sid);
+    statusMap[label] = (statusMap[label] || 0) + 1;
+    if (sid === 142) won++;
+    else if (sid === 143) lost++;
+  });
+  document.getElementById('stat-total').textContent = leads.length;
+  document.getElementById('stat-won').textContent = won;
+  document.getElementById('stat-lost').textContent = lost;
+  const labels = Object.keys(statusMap);
+  const values = labels.map(function(k) { return statusMap[k]; });
+  const colors = labels.map(function(_, i) { return 'hsl(' + (200 + i * 30) + ', 65%, 55%)'; });
+  const ctx = document.getElementById('myChart').getContext('2d');
+  if (chart) chart.destroy();
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [{
+        label: 'Сделки',
+        data: values,
+        backgroundColor: colors,
+        borderRadius: 5,
+        borderSkipped: false
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: function(ctx) { return ' ' + ctx.parsed.y + ' сделок'; } } }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+        y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 11 } } }
+      }
+    }
+  });
+}
+function showLoading(show) {
+  document.getElementById('loading').style.display = show ? 'flex' : 'none';
+}
+function showError(msg) {
+  const el = document.getElementById('error-msg');
+  el.style.display = 'block';
+  el.textContent = msg;
+}
+function hideError() {
+  document.getElementById('error-msg').style.display = 'none';
+}
+window.onload = function() {
+  const token = localStorage.getItem('amo_token');
+  if (token) showWidget();
+};
+</script>
+</body>
+</html>
